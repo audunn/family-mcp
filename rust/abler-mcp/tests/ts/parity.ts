@@ -129,9 +129,9 @@ function data(operation: string, variables: Record<string, unknown>): unknown {
         },
       };
     case 'Schedule': {
-      const cursor = variables.cursor as string | null;
-      const filter = variables.filter as { participant?: string[] } | undefined;
-      const participant = filter?.participant?.[0];
+      const cursor = (variables.pagination as { after?: string }).after ?? null;
+      const filter = variables.filter as { playerIds?: string[] } | undefined;
+      const participant = filter?.playerIds?.[0];
       const all = cursor === null ? [event('e1', ['c1', '2']), event('e2', ['c1'])] : [event('e3', ['2'])];
       const events = all.filter((e) => !participant || e.currentPlayerAttendance.some((a) => a.player.id === participant));
       const pageInfo =
@@ -143,7 +143,7 @@ function data(operation: string, variables: Record<string, unknown>): unknown {
               ? { hasNextPage: true, endCursor: 'n1' }
               : { hasNextPage: false, endCursor: null };
 
-      return { schedule: { edges: events.map((node) => ({ node, cursor: 'x' })), pageInfo } };
+      return { scheduleV2: { page: [...events, {}], pageInfo } };
     }
     case 'Event': {
       const edges =
@@ -232,7 +232,13 @@ async function handle(request: Request): Promise<Response> {
 
     if (value !== null) headers[name] = value;
   }
-  fake.seen.push({ path: url.pathname, headers, body });
+  // Without `from`, list_schedule's window starts at the clock time each process reads, so only
+  // its shape is compared. The placeholder keeps the length, and so content-length, the same.
+  const recorded = body.replace(
+    /"timeAfter":"\d{4}-\d\d-\d\dT(?!00:00:00\.000Z)\d\d:\d\d:\d\d\.\d{3}Z"/g,
+    `"timeAfter":"${'now'.padEnd(24, '_')}"`,
+  );
+  fake.seen.push({ path: url.pathname, headers, body: recorded });
   const sent = Object.fromEntries(
     (request.headers.get('cookie') ?? '')
       .split('; ')

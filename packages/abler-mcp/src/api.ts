@@ -19,6 +19,9 @@ const MAX_RESPONSE_BODY_BYTES = 4 * 1024 * 1024;
 
 const date = z.iso.date();
 
+/** `scheduleV2`'s `PaginationType`; `after` is left out on the first page. */
+type SchedulePagination = { first: number; after?: string };
+
 type GraphqlValue =
   | string
   | number
@@ -26,7 +29,8 @@ type GraphqlValue =
   | null
   | string[]
   | Record<string, string | string[]>
-  | { first: number; after: string | null };
+  | { first: number; after: string | null }
+  | SchedulePagination;
 
 type GraphqlVariables = Record<string, GraphqlValue>;
 
@@ -163,6 +167,21 @@ const eventFields = `
   currentPlayerAttendance { status coachStatus player { id displayName } }
 `;
 
+// `scheduleV2` returns a union of event types. The aliases keep the `schedule` shape: `id` is the
+// eventId that `event` accepts, and the family segment of `participation` is the old
+// `currentPlayerAttendance`.
+const eventV2Fields = `
+  ... on GenericEventInterface {
+    eventId: id name type description from to status arrivalTime
+    locationDetails locationAddress locationLink
+    ageGroup { id name }
+    groups { id name }
+    currentPlayerAttendance: participation(segment: FAMILY, roles: [PLAYER]) {
+      ... on EventPlayer { status coachStatus player { id displayName } }
+    }
+  }
+`;
+
 const pageFields = `pageInfo { hasNextPage endCursor }`;
 
 const pageOf = <T extends z.ZodType>(node: T) =>
@@ -180,6 +199,34 @@ const pageOf = <T extends z.ZodType>(node: T) =>
     );
 
 const pageSchema = pageOf(eventSchema);
+
+// A `scheduleV2` union member outside `GenericEventInterface`, or a participation row outside
+// `EventPlayer`, comes back as an empty object and is skipped.
+const emptyObject = z.strictObject({});
+
+const eventV2Schema = eventSchema.extend({
+  currentPlayerAttendance: z
+    .array(z.union([attendanceSchema.element, emptyObject]))
+    .transform((rows) => rows.flatMap((row) => ('player' in row ? [row] : []))),
+});
+
+// `scheduleV2`'s `EventV2Page`: a `page` list instead of connection edges.
+const listPageSchema = z
+  .object({
+    page: z.array(z.union([eventV2Schema, emptyObject])),
+    pageInfo: z.object({ hasNextPage: z.boolean(), endCursor: z.string().nullable() }),
+  })
+  .refine(
+    (page) =>
+      !page.pageInfo.hasNextPage || (page.page.length > 0 && Boolean(page.pageInfo.endCursor)),
+    {
+      message: 'Abler returned an incomplete pagination cursor.',
+    },
+  )
+  .transform((page) => ({
+    pageInfo: page.pageInfo,
+    nodes: page.page.flatMap((item) => ('eventId' in item ? [item] : [])),
+  }));
 
 export const scheduleResultSchema = z.object({
   events: z.array(eventSchema),
@@ -534,35 +581,35 @@ export class AblerClient {
   private async scheduleWithSession(session: Session, input: z.input<typeof scheduleInput>) {
     const { from, to, types, groupIds, participantIds, first, after } = scheduleInput.parse(input);
 
+    // `scheduleV2` takes a time window and needs at least one end. Abler is in Iceland (UTC all
+    // year), so calendar dates cover whole UTC days; `to` is inclusive. Without `from`, the window
+    // starts now, as upcoming events.
     const filter: Record<string, string | string[]> = {};
 
-    if (from) filter.dateFrom = from;
+    filter.timeAfter = from ? `${from}T00:00:00.000Z` : new Date().toISOString();
 
-    if (to) filter.dateTo = to;
+    if (to) filter.timeBefore = `${to}T23:59:59.999Z`;
 
-    if (types) filter.label = types;
+    if (types) filter.eventTypes = types;
 
-    if (groupIds) filter.group = groupIds;
+    if (groupIds) filter.subgroupIds = groupIds;
 
-    if (participantIds) filter.participant = participantIds;
+    if (participantIds) filter.playerIds = participantIds;
 
-    const variables = {
-      first,
-      cursor: after ?? null,
-    };
+    const pagination: SchedulePagination = { first };
 
-    if (Object.keys(filter).length) Object.assign(variables, { filter });
+    if (after !== undefined) pagination.after = after;
 
     const data = await this.query(
       session,
       'Schedule',
-      `query Schedule($first: Int, $cursor: String, $filter: eventFilter) {
-      schedule(first: $first, after: $cursor, filter: $filter) { edges { node { ${eventFields} } } ${pageFields} }
+      `query Schedule($pagination: PaginationType!, $filter: scheduleV2Filter) {
+      scheduleV2(pagination: $pagination, filter: $filter) { page { ${eventV2Fields} } ${pageFields} }
     }`,
-      variables,
+      { pagination, filter },
     );
 
-    const page = pageSchema.parse(data.schedule);
+    const page = listPageSchema.parse(data.scheduleV2);
 
     if (page.pageInfo.hasNextPage && page.pageInfo.endCursor === after) {
       throw new SafeError(
@@ -571,7 +618,7 @@ export class AblerClient {
     }
 
     return scheduleResultSchema.parse({
-      events: page.edges.map((e) => e.node),
+      events: page.nodes,
       pageInfo: page.pageInfo,
     });
   }

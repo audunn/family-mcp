@@ -745,7 +745,10 @@ impl Client {
         filter.insert("timeAfter".to_owned(), json!(after));
 
         if let Some(to) = &input.to {
-            filter.insert("timeBefore".to_owned(), json!(format!("{to}T23:59:59.999Z")));
+            filter.insert(
+                "timeBefore".to_owned(),
+                json!(format!("{to}T23:59:59.999Z")),
+            );
         }
 
         if let Some(types) = &input.types {
@@ -1018,7 +1021,10 @@ mod tests {
     #[test]
     fn iso_timestamps_are_utc_with_milliseconds() {
         assert_eq!(iso_timestamp(0.0), "1970-01-01T00:00:00.000Z");
-        assert_eq!(iso_timestamp(1_795_824_000_123.0), "2026-11-28T00:00:00.123Z");
+        assert_eq!(
+            iso_timestamp(1_795_824_000_123.0),
+            "2026-11-28T00:00:00.123Z"
+        );
         assert_eq!(iso_timestamp(951_782_400_000.0), "2000-02-29T00:00:00.000Z");
     }
 
