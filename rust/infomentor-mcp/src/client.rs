@@ -14,7 +14,9 @@ use tokio::sync::{Mutex, watch};
 use crate::collection::{Source, collect_updates};
 use crate::error::{Code, Fail, Result};
 use crate::http::{Http, Parent};
-use crate::input::{CollectRequest, LoginRequest, MessagesRequest, NotificationsRequest};
+use crate::input::{
+    CalendarRequest, CollectRequest, LoginRequest, MessagesRequest, NotificationsRequest,
+};
 use crate::js;
 use crate::login::{
     self, create_authenticated_http, has_configured_credentials, resolve_credentials,
@@ -227,6 +229,15 @@ fn notifications(http: &mut Http, signal: &Signal) -> Result<Feed> {
         &[],
         signal,
         shapes::notifications_response,
+    )
+}
+
+fn calendar_entries(http: &mut Http, signal: &Signal, start: &str, end: &str) -> Result<Feed> {
+    http.read_app_data(
+        "calendarv2/calendarv2/getentries",
+        &[("startDate", start.to_owned()), ("endDate", end.to_owned())],
+        signal,
+        shapes::calendar_response,
     )
 }
 
@@ -483,6 +494,28 @@ impl Client {
             save_active(current, &saved, held)?;
         }
         outcome
+    }
+
+    pub async fn calendar(
+        self: &Arc<Self>,
+        request: CalendarRequest,
+        signal: Signal,
+    ) -> Result<Value> {
+        self.read(signal, move |http, context| {
+            let CalendarRequest {
+                start_date,
+                end_date,
+            } = &request;
+            let feed = calendar_entries(http, context.signal, start_date, end_date)?;
+            Ok(json!({
+                "entries": feed.items,
+                "skipped": feed.skipped,
+                "startDate": start_date,
+                "endDate": end_date,
+                "retrievedAt": js::iso_string(js::now_ms()),
+            }))
+        })
+        .await
     }
 
     pub async fn overview(self: &Arc<Self>, signal: Signal) -> Result<Value> {

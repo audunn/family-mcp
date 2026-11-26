@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+- New read-only `infomentor_get_calendar` reads the school calendar (Dagatal,
+  CalendarV2) from `startDate` to `endDate`: two real `YYYY-MM-DD` dates,
+  inclusive, at most 62 days apart. The calendar holds holidays, breaks,
+  shortened or closed days and school events that the timetable does not show.
+  In October 2026, for example, the timetable listed normal lessons all through
+  vetrarfrí. Entries come in start order with their id, title,
+  `calendarEntryTypeId` (seen so far: 14 a class entry with `subjects`, 16 a
+  shortened day, 17 a holiday or break), all-day flag, start and end, subject
+  titles, and the body as plain text capped at 600 characters with
+  `truncated`. Links and external calendar IDs are dropped. Malformed entries
+  are skipped and counted in `skipped`. It does not switch children or mark
+  anything read. The Rust and TypeScript servers return the same results and
+  error messages, which the parity test checks.
+
 ## 0.9.5
 
 Released 2026-10-14.

@@ -291,19 +291,20 @@ deliberately.
 
 ## MCP tools
 
-| Tool                           | Purpose                                                                                                                                                                                                      |
-| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `infomentor_session_status`    | Verify authentication using InfoMentor's session endpoint, and report where the session is stored and whether a sign-in is stored. Without a session it names the CLI command to run.                        |
-| `infomentor_get_overview`      | Read children and the selected child's timetable.                                                                                                                                                            |
-| `infomentor_select_child`      | Select a child using `childId` from the overview, then return the updated overview and timetable. Later reads describe whichever child is selected at that moment.                                           |
-| `infomentor_get_messages`      | List messages with `folder` (`inbox` or `sent`), optional `search`, `page` (starting at 1), and `pageSize` (default 20, maximum 100).                                                                        |
-| `infomentor_get_message`       | Read a full plain-text message using its numeric `id` from the message list.                                                                                                                                 |
-| `infomentor_get_notifications` | Read the available notification feed. Optional `selectedChildOnly` and `includeCleared` both default to false.                                                                                               |
-| `infomentor_collect_updates`   | Check all children, timetables, full inbox/sent messages, and notifications. Pass the last handled `cursor` for changes only; see scheduled checks below.                                                    |
-| `infomentor_login`             | Opt-in. Sign in with injected secrets or `credentialsFile` (stored for renewal), or import with `importFile`. `allowAccountChange` replaces another account's session. `timeoutSeconds` 1–3600, default 300. |
-| `infomentor_setup_status`      | Opt-in. Read setup progress or the final result.                                                                                                                                                             |
-| `infomentor_cancel_setup`      | Opt-in. Cancel setup while preserving the previously saved session.                                                                                                                                          |
-| `infomentor_logout`            | Opt-in. Cancel setup and remove the local saved session, the stored sign-in, and collection snapshots.                                                                                                       |
+| Tool                           | Purpose                                                                                                                                                                                                                                               |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `infomentor_session_status`    | Verify authentication using InfoMentor's session endpoint, and report where the session is stored and whether a sign-in is stored. Without a session it names the CLI command to run.                                                                 |
+| `infomentor_get_overview`      | Read children and the selected child's timetable.                                                                                                                                                                                                     |
+| `infomentor_select_child`      | Select a child using `childId` from the overview, then return the updated overview and timetable. Later reads describe whichever child is selected at that moment.                                                                                    |
+| `infomentor_get_messages`      | List messages with `folder` (`inbox` or `sent`), optional `search`, `page` (starting at 1), and `pageSize` (default 20, maximum 100).                                                                                                                 |
+| `infomentor_get_message`       | Read a full plain-text message using its numeric `id` from the message list.                                                                                                                                                                          |
+| `infomentor_get_notifications` | Read the available notification feed. Optional `selectedChildOnly` and `includeCleared` both default to false.                                                                                                                                        |
+| `infomentor_get_calendar`      | Read the school calendar (Dagatal) from `startDate` to `endDate` (YYYY-MM-DD, inclusive, at most 62 days): holidays, breaks, shortened or closed days and school events that the timetable does not show. Bodies are capped plain text without links. |
+| `infomentor_collect_updates`   | Check all children, timetables, full inbox/sent messages, and notifications. Pass the last handled `cursor` for changes only; see scheduled checks below.                                                                                             |
+| `infomentor_login`             | Opt-in. Sign in with injected secrets or `credentialsFile` (stored for renewal), or import with `importFile`. `allowAccountChange` replaces another account's session. `timeoutSeconds` 1–3600, default 300.                                          |
+| `infomentor_setup_status`      | Opt-in. Read setup progress or the final result.                                                                                                                                                                                                      |
+| `infomentor_cancel_setup`      | Opt-in. Cancel setup while preserving the previously saved session.                                                                                                                                                                                   |
+| `infomentor_logout`            | Opt-in. Cancel setup and remove the local saved session, the stored sign-in, and collection snapshots.                                                                                                                                                |
 
 The four opt-in tools exist only when the server runs with `--allow-setup-tools`.
 Login/import return immediately. Check progress after a short wait; do not
@@ -552,7 +553,7 @@ mode `0600`. Logout also removes collection snapshots.
 
 Version 0.5.0 adds child selection, all-child collection with reusable cursors,
 and automatic session renewal using configured private credentials. Restart
-the MCP client to discover all eleven tools, then check the overview's selection.
+the MCP client to discover all twelve tools, then check the overview's selection.
 Existing version-2 sessions are accepted; verified account/child metadata is
 added on successful use. An already expired legacy session requires explicit login.
 

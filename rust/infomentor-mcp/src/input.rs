@@ -57,9 +57,24 @@ trait Fields {
     fn boolean_or(&mut self, value: Option<&Value>, default: bool) -> bool;
 
     fn option(&mut self, value: Option<&Value>, options: &[&'static str]) -> Option<&'static str>;
+
+    fn date(&mut self, value: Option<&Value>) -> Option<String>;
 }
 
 impl Fields for Parse<'_> {
+    /// `z.iso.date()`.
+    fn date(&mut self, value: Option<&Value>) -> Option<String> {
+        let Some(text) = value.and_then(Value::as_str) else {
+            self.wrong_type("string", value);
+            return None;
+        };
+
+        if !iso_date(text) {
+            self.issue("Invalid ISO date".to_owned(), true);
+        }
+        Some(text.to_owned())
+    }
+
     /// `z.number().int()` with a lower and an optional upper bound.
     fn int(&mut self, value: Option<&Value>, min: Min, max: Option<i64>) -> Option<i64> {
         let Some(number) = value.and_then(Value::as_f64) else {
@@ -193,6 +208,90 @@ pub fn notifications(arguments: &Map<String, Value>) -> Result<NotificationsRequ
                 .boolean_or(args.get("includeCleared"), false),
         },
         |_| None,
+    )
+}
+
+/// `calendarRequestSchema`: two real `YYYY-MM-DD` dates.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CalendarRequest {
+    pub start_date: String,
+    pub end_date: String,
+}
+
+/// `CALENDAR_MAX_DAYS`: the longest calendar range, in days after `startDate`.
+const CALENDAR_MAX_DAYS: i64 = 62;
+
+const CALENDAR_SPAN: &str = "endDate must be on or after startDate and at most 62 days later";
+
+/// `z.iso.date()`'s pattern: a real calendar date as `YYYY-MM-DD`.
+fn iso_date(text: &str) -> bool {
+    day_number(text).is_some()
+}
+
+/// Days since 1970-01-01 of a real `YYYY-MM-DD` date, or `None`.
+fn day_number(text: &str) -> Option<i64> {
+    let bytes = text.as_bytes();
+
+    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+        return None;
+    }
+    let digits = |range: std::ops::Range<usize>| -> Option<i64> {
+        bytes[range.clone()]
+            .iter()
+            .all(u8::is_ascii_digit)
+            .then(|| text[range].parse().ok())
+            .flatten()
+    };
+    let (year, month, day) = (digits(0..4)?, digits(5..7)?, digits(8..10)?);
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let days = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return None,
+    };
+
+    if day < 1 || day > days {
+        return None;
+    }
+    // Howard Hinnant's days_from_civil.
+    let (y, m) = if month <= 2 {
+        (year - 1, month + 9)
+    } else {
+        (year, month - 3)
+    };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * m + 2) / 5 + day - 1;
+    Some(era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468)
+}
+
+/// `calendarRequestSchema`. The range check runs like zod's refinement: also after an invalid
+/// date, which it then leaves to that date's own issue.
+pub fn calendar(arguments: &Map<String, Value>) -> Result<CalendarRequest, String> {
+    object(
+        arguments,
+        &["startDate", "endDate"],
+        |parse, args| CalendarRequest {
+            start_date: parse
+                .at("startDate")
+                .date(args.get("startDate"))
+                .unwrap_or_default(),
+            end_date: parse
+                .at("endDate")
+                .date(args.get("endDate"))
+                .unwrap_or_default(),
+        },
+        |request| match (
+            day_number(&request.start_date),
+            day_number(&request.end_date),
+        ) {
+            (Some(first), Some(last)) if !(0..=CALENDAR_MAX_DAYS).contains(&(last - first)) => {
+                Some(CALENDAR_SPAN)
+            }
+            _ => None,
+        },
     )
 }
 

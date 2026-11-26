@@ -216,6 +216,115 @@ pub fn message_detail(value: &Value) -> Option<Value> {
     parse(&MESSAGE_DETAIL, value)
 }
 
+/// A CalendarV2 entry (`calendarv2/calendarv2/getentries`). The HTML body (`text`) is read
+/// separately into capped plain text.
+pub const CALENDAR_ENTRY: S = S::Obj(&[&[
+    ("id", S::Int),
+    ("title", STR),
+    ("calendarEntryTypeId", S::Int),
+    ("isAllDayEvent", S::Bool),
+    ("startDateFull", STR),
+    ("endDateFull", STR),
+    ("startTime", S::Nullish(&STR)),
+    ("endTime", S::Nullish(&STR)),
+    ("subjects", S::List(&S::Obj(&[&[("title", STR)]]))),
+]]);
+
+/// The calendar body's longest plain text, in UTF-16 units.
+const CALENDAR_TEXT_MAX_UNITS: usize = 600;
+
+/// `html` as one line of plain text: tags dropped, common entities decoded, spaces collapsed.
+fn plain_text(html: &str) -> String {
+    let mut text = String::new();
+    let mut in_tag = false;
+    for c in html.chars() {
+        match c {
+            '<' => in_tag = true,
+            '>' if in_tag => {
+                in_tag = false;
+                text.push(' ');
+            }
+            _ if !in_tag => text.push(c),
+            _ => {}
+        }
+    }
+    let text = [
+        ("&nbsp;", " "),
+        ("&quot;", "\""),
+        ("&#39;", "'"),
+        ("&lt;", "<"),
+        ("&gt;", ">"),
+        ("&amp;", "&"),
+    ]
+    .iter()
+    .fold(text, |text, (entity, plain)| text.replace(entity, plain));
+    text.split(js::is_space)
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The calendar's entries in start order, each with `text` (plain, capped) and `truncated`.
+pub fn calendar_response(value: &Value) -> Option<Feed> {
+    let raw = value.as_array()?;
+    let mut items = Vec::new();
+    for entry in raw {
+        let Some(Value::Object(mut parsed)) = parse(&CALENDAR_ENTRY, entry) else {
+            continue;
+        };
+        let text = plain_text(
+            entry
+                .get("text")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+        );
+        parsed.insert(
+            "text".to_owned(),
+            js::slice_units(&text, CALENDAR_TEXT_MAX_UNITS).into(),
+        );
+        parsed.insert(
+            "truncated".to_owned(),
+            (js::units(&text) > CALENDAR_TEXT_MAX_UNITS).into(),
+        );
+        items.push(Value::Object(parsed));
+    }
+    items.sort_by(|a, b| {
+        a["startDateFull"]
+            .as_str()
+            .cmp(&b["startDateFull"].as_str())
+    });
+    let skipped = raw.len() - items.len();
+    Some(Feed { items, skipped })
+}
+
+#[cfg(test)]
+mod calendar_tests {
+    #[test]
+    fn calendar_entries_are_shaped_and_bodies_read_as_plain_text() {
+        let feed = super::calendar_response(&serde_json::json!([
+            {"id": 2, "title": "B", "calendarEntryTypeId": 14, "isAllDayEvent": true,
+             "startDateFull": "2026-10-23T00:00:00", "endDateFull": "2026-10-23T23:59:59",
+             "startTime": null, "endTime": null, "subjects": [{"id": 9, "title": "Stærðfræði"}],
+             "text": "<p>Próf &amp; <strong>upprifjun</strong><br />á&nbsp;morgun</p>",
+             "url": "https://example.invalid/x", "o365EventId": "secret"},
+            {"id": 1, "title": "Vetrarfrí", "calendarEntryTypeId": 17, "isAllDayEvent": true,
+             "startDateFull": "2026-10-22T00:00:00", "endDateFull": "2026-10-26T23:59:59",
+             "subjects": [], "text": null},
+            {"id": "bad"}
+        ]))
+        .unwrap();
+        assert_eq!(feed.skipped, 1);
+        assert_eq!(feed.items[0]["id"], 1);
+        assert_eq!(feed.items[0]["text"], "");
+        assert_eq!(feed.items[1]["text"], "Próf & upprifjun á morgun");
+        assert_eq!(
+            feed.items[1]["subjects"],
+            serde_json::json!([{"title": "Stærðfræði"}])
+        );
+        assert!(feed.items[1].get("url").is_none() && feed.items[1].get("o365EventId").is_none());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;

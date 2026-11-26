@@ -26,6 +26,8 @@ import {
   messagesPageResponseSchema,
   messageDetailSchema,
   notificationsResponseSchema,
+  calendarRequestSchema,
+  calendarResponseSchema,
   timetableResponseSchema,
   sessionPath,
   throwIfAborted,
@@ -39,6 +41,8 @@ import {
   type Messages,
   type Message,
   type Notifications,
+  type CalendarRequest,
+  type Calendar,
   type SavedSession,
 } from './session.js';
 
@@ -421,6 +425,21 @@ export class InfoMentorClient {
         ...input,
         retrievedAt: new Date().toISOString(),
       };
+    }, signal);
+  }
+
+  getCalendar(request: CalendarRequest, signal?: AbortSignal): Promise<Calendar> {
+    const { startDate, endDate } = calendarRequestSchema.parse(request);
+
+    return this.read(async (http, activeSignal) => {
+      const data = await http.readAppData(
+        'calendarv2/calendarv2/getentries',
+        { startDate, endDate },
+        calendarResponseSchema,
+        activeSignal,
+      );
+
+      return { ...data, startDate, endDate, retrievedAt: new Date().toISOString() };
     }, signal);
   }
 

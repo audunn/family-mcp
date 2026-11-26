@@ -493,11 +493,12 @@ These are implemented in the MCP package and reuse its existing authenticated
 HTTP transport, cookie jar, cancellation, account queue, and response validation.
 No remote helper or proxy is part of their implementation.
 
-| MCP tool                       | Verified read endpoint                     | Behavior                                                              |
-| ------------------------------ | ------------------------------------------ | --------------------------------------------------------------------- |
-| `infomentor_get_messages`      | `/Message/message/GetMessages`             | Inbox/sent filters, text search, page and page size.                  |
-| `infomentor_get_message`       | `/Message/message/GetMessage`              | Numeric message ID; plain-text body and participants.                 |
-| `infomentor_get_notifications` | `/NotificationApp/NotificationApp/appData` | Current notification feed with original states and pupil association. |
+| MCP tool                       | Verified read endpoint                     | Behavior                                                                              |
+| ------------------------------ | ------------------------------------------ | ------------------------------------------------------------------------------------- |
+| `infomentor_get_messages`      | `/Message/message/GetMessages`             | Inbox/sent filters, text search, page and page size.                                  |
+| `infomentor_get_message`       | `/Message/message/GetMessage`              | Numeric message ID; plain-text body and participants.                                 |
+| `infomentor_get_notifications` | `/NotificationApp/NotificationApp/appData` | Current notification feed with original states and pupil association.                 |
+| `infomentor_get_calendar`      | `/calendarv2/calendarv2/getentries`        | Form POST of `startDate` and `endDate`; the school calendar's entries as a JSON list. |
 
 The live site's [published application script](https://minn.infomentor.is/dist/scripts/scripts.js)
 identifies separate mutation endpoints for marking messages viewed and changing

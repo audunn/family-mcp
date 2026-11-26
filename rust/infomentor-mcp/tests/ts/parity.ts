@@ -364,6 +364,54 @@ async function handle(request: Request): Promise<Response> {
     });
   }
 
+  if (path === '/calendarv2/calendarv2/getentries') {
+    // A range starting in January 2026 answers with something that is not a list.
+    if (fields.get('startDate')?.startsWith('2026-01')) return Response.json({ entries: [] });
+    const lesson = {
+      id: 2,
+      title: 'Stærðfræðipróf',
+      calendarEntryTypeId: 14,
+      isAllDayEvent: false,
+      startDateFull: '2026-10-28T09:00:00',
+      endDateFull: '2026-10-28T10:00:00',
+      startTime: '09:00',
+      endTime: '10:00',
+      subjects: [{ id: 9, title: 'Stærðfræði' }],
+      text: '<p>Próf &amp; <strong>upprifjun</strong><br />á&nbsp;morgun &lt;kl. 9&gt; &quot;A&quot; &#39;B&#39;</p>',
+      url: 'https://example.invalid/private',
+      o365EventId: 'private-upstream-value',
+    };
+    const entries: unknown[] = [
+      lesson,
+      {
+        id: 1,
+        title: 'Vetrarfrí',
+        calendarEntryTypeId: 17,
+        isAllDayEvent: true,
+        startDateFull: '2026-10-22T00:00:00',
+        endDateFull: '2026-10-26T23:59:59',
+        subjects: [],
+        text: null,
+      },
+      {
+        ...lesson,
+        id: 3,
+        title: 'Langur texti',
+        startDateFull: '2026-10-29T08:00:00',
+        startTime: null,
+        text: `<div>${'Orð '.repeat(200)}</div>`,
+      },
+    ];
+
+    if (state.oddItems) {
+      entries.push({ ...lesson, id: 4, text: 5 });
+      entries.push({ ...lesson, id: 'invalid' });
+      entries.push({ ...lesson, id: 6, subjects: [{ id: 9 }] });
+    }
+
+    return Response.json(entries);
+  }
+
   if (path === '/NotificationApp/NotificationApp/appData') {
     const feed: unknown[] = notifications.map((item) => ({
       ...item,
@@ -536,6 +584,8 @@ const scenarios: Scenario[] = [
           ['infomentor_get_message', { id: 41 }],
           ['infomentor_get_notifications', {}],
           ['infomentor_get_notifications', { selectedChildOnly: true, includeCleared: true }],
+          ['infomentor_get_calendar', { startDate: '2026-10-20', endDate: '2026-10-31' }],
+          ['infomentor_get_calendar', { startDate: '2026-01-01', endDate: '2026-01-02' }],
           ['infomentor_select_child', { childId: 'child-2 & sibling' }],
           ['infomentor_select_child', { childId: 'child-2 & sibling' }],
           ['infomentor_get_overview', {}],
@@ -569,6 +619,13 @@ const scenarios: Scenario[] = [
           ['infomentor_get_overview', { x: 1 }],
           ['infomentor_get_notifications', { includeCleared: 'yes', selectedChildOnly: null }],
           ['infomentor_session_status', { b: 1, a: 2 }],
+          ['infomentor_get_calendar', {}],
+          ['infomentor_get_calendar', { startDate: '2026-02-30', endDate: '2026-02-01' }],
+          ['infomentor_get_calendar', { startDate: '2026-10-31', endDate: '2026-10-01' }],
+          ['infomentor_get_calendar', { startDate: '2026-01-01', endDate: '2026-03-05' }],
+          ['infomentor_get_calendar', { startDate: '2026-01-01', endDate: '2026-03-04', x: 1 }],
+          ['infomentor_get_calendar', { startDate: 20_261_001, endDate: '2026-10-02' }],
+          ['infomentor_get_calendar', { startDate: '2024-02-29', endDate: '2024-02-28', z: 1 }],
         ],
         args: SESSION,
       },
@@ -585,6 +642,7 @@ const scenarios: Scenario[] = [
           ['infomentor_get_messages', {}],
           ['infomentor_get_message', { id: 41 }],
           ['infomentor_get_notifications', { includeCleared: true }],
+          ['infomentor_get_calendar', { startDate: '2026-10-20', endDate: '2026-10-31' }],
           ['infomentor_collect_updates', { includeExisting: true }],
         ],
         args: SESSION,
@@ -1630,11 +1688,11 @@ for (const name of expectedLoginDiagnostics.keys()) {
 
 const counts = { surfaces, commands, served, requests };
 
-// Each side listed the 7 default tools, and all 11 with --allow-setup-tools; the reads succeeded
+// Each side listed the 8 default tools, and all 12 with --allow-setup-tools; the reads succeeded
 // and reached the fake upstream.
 if (
   !only &&
-  (JSON.stringify(surfaces) !== '[7,11,7,7,11,7]' ||
+  (JSON.stringify(surfaces) !== '[8,12,8,8,12,8]' ||
     commands < cliCases.length ||
     served < 75 ||
     requests < 750)

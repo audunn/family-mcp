@@ -50,6 +50,7 @@ import {
   messagesSchema,
   messageSchema,
   notificationsSchema,
+  calendarSchema,
   PARENT_URL,
   readSession,
   SESSION_MAX_BYTES,
@@ -357,6 +358,38 @@ function fixture() {
       });
     }
 
+    if (input.pathname === '/calendarv2/calendarv2/getentries') {
+      assert.equal(method, 'POST');
+
+      return Response.json([
+        {
+          id: 2,
+          title: 'Próf',
+          calendarEntryTypeId: 14,
+          isAllDayEvent: false,
+          startDateFull: '2026-10-28T09:00:00',
+          endDateFull: '2026-10-28T10:00:00',
+          startTime: '09:00',
+          endTime: '10:00',
+          subjects: [{ id: 9, title: 'Stærðfræði' }],
+          text: '<p>Próf &amp; <strong>upprifjun</strong><br />á&nbsp;morgun</p>',
+          url: 'https://example.invalid/private',
+          o365EventId: 'private-upstream-value',
+        },
+        {
+          id: 1,
+          title: 'Vetrarfrí',
+          calendarEntryTypeId: 17,
+          isAllDayEvent: true,
+          startDateFull: '2026-10-22T00:00:00',
+          endDateFull: '2026-10-26T23:59:59',
+          subjects: [],
+          text: null,
+        },
+        { id: 'invalid' },
+      ]);
+    }
+
     if (input.pathname === '/NotificationApp/NotificationApp/appData') {
       assert.equal(method, 'POST');
 
@@ -405,7 +438,7 @@ async function savedSession(value = 'synthetic') {
   return captureSession(jar);
 }
 
-test('private login and eleven MCP tools select children and read school data without changing read state', async () => {
+test('private login and twelve MCP tools select children and read school data without changing read state', async () => {
   // The four setup tools are an opt-in; this test enables them to drive login and logout over MCP.
   const directory = await mkdtemp(join(tmpdir(), 'infomentor-http-'));
   const file = join(directory, 'private/session.json');
@@ -426,7 +459,7 @@ test('private login and eleven MCP tools select children and read school data wi
   try {
     for (const name of Object.keys(environment)) delete process.env[name];
 
-    // By default the server registers only the seven read and collection tools, and a missing
+    // By default the server registers only the eight read and collection tools, and a missing
     // session points the user at the CLI.
     const readOnlyServer = await serveStdio({ sessionFile: file, fetch: routes.fetch });
     const readOnlyClient = new Client({ name: 'default-test', version: '1.0.0' });
@@ -437,6 +470,7 @@ test('private login and eleven MCP tools select children and read school data wi
         (await readOnlyClient.listTools()).tools.map((tool) => tool.name).toSorted(),
         [
           'infomentor_collect_updates',
+          'infomentor_get_calendar',
           'infomentor_get_message',
           'infomentor_get_messages',
           'infomentor_get_notifications',
@@ -486,7 +520,7 @@ test('private login and eleven MCP tools select children and read school data wi
     server = await serveStdio({ sessionFile: file, allowSetupTools: true, fetch: routes.fetch });
     await client.connect(server.transport);
     const tools = (await client.listTools()).tools;
-    assert.equal(tools.length, 11);
+    assert.equal(tools.length, 12);
     assert.ok(tools.every((tool) => tool.outputSchema));
     assert.ok(!tools.some((tool) => tool.name.includes('browser')));
     const loginTool = tools.find((tool) => tool.name === 'infomentor_login');
@@ -588,7 +622,37 @@ test('private login and eleven MCP tools select children and read school data wi
       );
     }
 
+    const calendar = calendarSchema.parse(
+      (
+        await client.callTool({
+          name: 'infomentor_get_calendar',
+          arguments: { startDate: '2026-10-20', endDate: '2026-10-31' },
+        })
+      ).structuredContent,
+    );
+
+    // Start order, plain-text bodies, no links or external IDs, malformed rows counted.
+    assert.deepEqual(
+      calendar.entries.map(({ title, text, truncated }) => [title, text, truncated]),
+      [
+        ['Vetrarfrí', '', false],
+        ['Próf', 'Próf & upprifjun á morgun', false],
+      ],
+    );
+    assert.deepEqual(calendar.entries[1]?.subjects, [{ title: 'Stærðfræði' }]);
+    assert.equal(calendar.skipped, 1);
+    assert.ok(!JSON.stringify(calendar).includes('private'));
+
     const beforeInvalid = routes.requests.length;
+    assert.equal(
+      (
+        await client.callTool({
+          name: 'infomentor_get_calendar',
+          arguments: { startDate: '2026-10-31', endDate: '2026-10-01' },
+        })
+      ).isError,
+      true,
+    );
     assert.equal(
       (await client.callTool({ name: 'infomentor_get_message', arguments: { id: -1 } })).isError,
       true,
@@ -763,6 +827,7 @@ test('private login and eleven MCP tools select children and read school data wi
             'infomentor_get_messages',
             'infomentor_get_message',
             'infomentor_get_notifications',
+            'infomentor_get_calendar',
           ].includes(tool.name),
         )
         .every((tool) => tool.annotations?.readOnlyHint),

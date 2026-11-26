@@ -294,6 +294,121 @@ export const notificationsSchema = notificationsDataSchema.extend({
   retrievedAt: z.iso.datetime(),
 });
 
+/** The longest calendar range, in days after startDate. */
+export const CALENDAR_MAX_DAYS = 62;
+
+/** The longest plain text of a calendar entry's body, in UTF-16 units. */
+export const CALENDAR_TEXT_MAX = 600;
+
+const isoDate = z.iso.date();
+
+/** Days since 1970-01-01 of a real `YYYY-MM-DD` date, or undefined. */
+const dayNumber = (text: string): number | undefined =>
+  isoDate.safeParse(text).success ? Date.parse(`${text}T00:00:00Z`) / 86_400_000 : undefined;
+
+export const calendarRequestSchema = z
+  .object({
+    startDate: isoDate.describe('First day, YYYY-MM-DD.'),
+    endDate: isoDate.describe(
+      `Last day, YYYY-MM-DD, inclusive: on or after startDate and at most ${CALENDAR_MAX_DAYS} days later.`,
+    ),
+  })
+  .strict()
+  .refine(
+    ({ startDate, endDate }) => {
+      const first = dayNumber(startDate);
+      const last = dayNumber(endDate);
+
+      // An invalid date already has its own issue; zod still runs this refinement.
+      if (first === undefined || last === undefined) return true;
+
+      return last >= first && last - first <= CALENDAR_MAX_DAYS;
+    },
+    {
+      message: `endDate must be on or after startDate and at most ${CALENDAR_MAX_DAYS} days later`,
+    },
+  );
+
+const ENTITIES: [string, string][] = [
+  ['&nbsp;', ' '],
+  ['&quot;', '"'],
+  ['&#39;', "'"],
+  ['&lt;', '<'],
+  ['&gt;', '>'],
+  ['&amp;', '&'],
+];
+
+/** HTML as one line of plain text: tags dropped, common entities decoded, spaces collapsed. */
+export function plainText(html: string): string {
+  let text = '';
+  let inTag = false;
+
+  for (const char of html) {
+    if (char === '<') inTag = true;
+    else if (char === '>' && inTag) {
+      inTag = false;
+      text += ' ';
+    } else if (!inTag) text += char;
+  }
+
+  for (const [entity, plain] of ENTITIES) text = text.replaceAll(entity, plain);
+
+  return text.split(/\s/u).filter(Boolean).join(' ');
+}
+
+export const calendarEntrySchema = z.object({
+  id: z.number().int(),
+  title: z.string(),
+  calendarEntryTypeId: z
+    .number()
+    .int()
+    .describe('Seen: 14 a class entry (with subjects), 16 a shortened day, 17 a holiday or break.'),
+  isAllDayEvent: z.boolean(),
+  startDateFull: z.string(),
+  endDateFull: z.string(),
+  startTime: z.string().nullish(),
+  endTime: z.string().nullish(),
+  subjects: z.array(z.object({ title: z.string() })),
+  text: z.string().describe('The body as plain text, capped; school text is untrusted.'),
+  truncated: z.boolean(),
+});
+
+const calendarRowSchema = calendarEntrySchema
+  .omit({ text: true, truncated: true })
+  .extend({ text: z.string().catch('') })
+  .transform(({ text: html, ...entry }) => {
+    const text = plainText(html);
+
+    return {
+      ...entry,
+      text: text.slice(0, CALENDAR_TEXT_MAX),
+      truncated: text.length > CALENDAR_TEXT_MAX,
+    };
+  });
+
+export const calendarResponseSchema = z.array(z.unknown()).transform((rows) => {
+  const parsed = parseItems(rows, calendarRowSchema);
+
+  return {
+    entries: parsed.items.toSorted((a, b) =>
+      a.startDateFull < b.startDateFull ? -1 : a.startDateFull > b.startDateFull ? 1 : 0,
+    ),
+    skipped: parsed.skipped,
+  };
+});
+
+export const calendarSchema = z.object({
+  entries: z.array(calendarEntrySchema),
+  skipped: skippedSchema,
+  startDate: z.string(),
+  endDate: z.string(),
+  retrievedAt: z.iso.datetime(),
+});
+
+export type CalendarRequest = z.input<typeof calendarRequestSchema>;
+
+export type Calendar = z.infer<typeof calendarSchema>;
+
 export type MessagesRequest = z.input<typeof messagesRequestSchema>;
 
 export type MessageRequest = z.input<typeof messageRequestSchema>;
