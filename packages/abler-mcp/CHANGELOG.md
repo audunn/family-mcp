@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Updated the Abler API to `scheduleV2`. Abler removed the `schedule` query
+  on 2026-11-25, so `list_schedule` and `list_child_schedules` failed with
+  "Abler rejected the request". Both now read `scheduleV2` and return the
+  same output as before. `from` and `to` become a time window of whole UTC
+  days, with `to` inclusive. Without `from`, the window starts now. `types`,
+  `groupIds` and `participantIds` map to `eventTypes`, `subgroupIds` and
+  `playerIds`. Attendance comes from the family's participation in each
+  event. `get_event` is unchanged.
+
 ## 0.7.2
 
 Released 2026-10-12.
