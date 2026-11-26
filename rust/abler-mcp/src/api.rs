@@ -41,6 +41,21 @@ const EVENT_FIELDS: &str = "
   currentPlayerAttendance { status coachStatus player { id displayName } }
 ";
 
+/// `scheduleV2` returns a union of event types. The aliases keep the `schedule` shape: `id` is the
+/// eventId that `event` accepts, and the family segment of `participation` is the old
+/// `currentPlayerAttendance`.
+const EVENT_V2_FIELDS: &str = "
+  ... on GenericEventInterface {
+    eventId: id name type description from to status arrivalTime
+    locationDetails locationAddress locationLink
+    ageGroup { id name }
+    groups { id name }
+    currentPlayerAttendance: participation(segment: FAMILY, roles: [PLAYER]) {
+      ... on EventPlayer { status coachStatus player { id displayName } }
+    }
+  }
+";
+
 const MESSAGE_FIELDS: &str = "
   id messageBody createdAt
   creator { id displayName }
@@ -230,6 +245,64 @@ fn page_of(node: &S, value: Option<&Value>) -> Result<UpstreamPage> {
         page_info,
         end_cursor,
     })
+}
+
+/// `scheduleV2`'s `EventV2Page`: a `page` list instead of connection edges. Union members outside
+/// `GenericEventInterface` come back as empty objects and are skipped.
+fn list_page_of(node: &S, value: Option<&Value>) -> Result<UpstreamPage> {
+    let Some(Value::Object(page)) = value else {
+        return Err(Fail::Invalid);
+    };
+    let Some(Value::Array(items)) = page.get("page") else {
+        return Err(Fail::Invalid);
+    };
+    let nodes = items
+        .iter()
+        .filter(|item| !matches!(item, Value::Object(item) if item.is_empty()))
+        .map(|item| {
+            let mut item = item.clone();
+            if let Some(Value::Array(rows)) = item.get_mut("currentPlayerAttendance") {
+                rows.retain(|row| !matches!(row, Value::Object(row) if row.is_empty()));
+            }
+            parse(node, Some(&item))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let page_info = parse(&PAGE_INFO, page.get("pageInfo"))?;
+    let end_cursor = page_info["endCursor"].as_str().map(str::to_owned);
+    let more = page_info["hasNextPage"] == true;
+
+    if more && (items.is_empty() || end_cursor.as_deref().is_none_or(str::is_empty)) {
+        return Err(Fail::Invalid);
+    }
+    Ok(UpstreamPage {
+        nodes,
+        page_info,
+        end_cursor,
+    })
+}
+
+/// An ISO timestamp in UTC with milliseconds, as GraphQL `DateTime` accepts.
+fn iso_timestamp(ms: f64) -> String {
+    let ms = ms.max(0.0) as i64;
+    let days = ms.div_euclid(86_400_000);
+    let of_day = ms.rem_euclid(86_400_000);
+    // Howard Hinnant's civil_from_days.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{:03}Z",
+        of_day / 3_600_000,
+        of_day / 60_000 % 60,
+        of_day / 1000 % 60,
+        of_day % 1000
+    )
 }
 
 impl UpstreamPage {
@@ -661,44 +734,48 @@ impl Client {
     }
 
     fn schedule_with_session(&self, session: &mut Session, input: &Schedule) -> Result<Value> {
+        // `scheduleV2` takes a time window and needs at least one end. Abler is in Iceland (UTC
+        // all year), so calendar dates cover whole UTC days; `to` is inclusive. Without `from`,
+        // the window starts now, as upcoming events.
         let mut filter = Map::new();
-
-        if let Some(from) = &input.from {
-            filter.insert("dateFrom".to_owned(), json!(from));
-        }
+        let after = match &input.from {
+            Some(from) => format!("{from}T00:00:00.000Z"),
+            None => iso_timestamp(js::now_ms()),
+        };
+        filter.insert("timeAfter".to_owned(), json!(after));
 
         if let Some(to) = &input.to {
-            filter.insert("dateTo".to_owned(), json!(to));
+            filter.insert("timeBefore".to_owned(), json!(format!("{to}T23:59:59.999Z")));
         }
 
         if let Some(types) = &input.types {
-            filter.insert("label".to_owned(), json!(types));
+            filter.insert("eventTypes".to_owned(), json!(types));
         }
 
         if let Some(groups) = &input.group_ids {
-            filter.insert("group".to_owned(), json!(groups));
+            filter.insert("subgroupIds".to_owned(), json!(groups));
         }
 
         if let Some(participants) = &input.participant_ids {
-            filter.insert("participant".to_owned(), json!(participants));
+            filter.insert("playerIds".to_owned(), json!(participants));
         }
-        let mut variables = json!({ "first": input.first, "cursor": input.after });
+        let mut pagination = json!({ "first": input.first });
 
-        if !filter.is_empty() {
-            variables["filter"] = Value::Object(filter);
+        if let Some(cursor) = &input.after {
+            pagination["after"] = json!(cursor);
         }
         let data = self.query(
             session,
             "Schedule",
             &format!(
-                "query Schedule($first: Int, $cursor: String, $filter: eventFilter) {{
-      schedule(first: $first, after: $cursor, filter: $filter) {{ edges {{ node {{ {EVENT_FIELDS} }} }} {PAGE_FIELDS} }}
+                "query Schedule($pagination: PaginationType!, $filter: scheduleV2Filter) {{
+      scheduleV2(pagination: $pagination, filter: $filter) {{ page {{ {EVENT_V2_FIELDS} }} {PAGE_FIELDS} }}
     }}"
             ),
-            variables,
+            json!({ "pagination": pagination, "filter": filter }),
             false,
         )?;
-        let page = page_of(&EVENT, data.get("schedule"))?;
+        let page = list_page_of(&EVENT, data.get("scheduleV2"))?;
         page.advanced(input.after.as_deref(), NOT_ADVANCED)?;
 
         Ok(json!({ "events": page.nodes, "pageInfo": page.page_info }))
@@ -937,6 +1014,13 @@ fn to_conversation(conversation: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn iso_timestamps_are_utc_with_milliseconds() {
+        assert_eq!(iso_timestamp(0.0), "1970-01-01T00:00:00.000Z");
+        assert_eq!(iso_timestamp(1_795_824_000_123.0), "2026-11-28T00:00:00.123Z");
+        assert_eq!(iso_timestamp(951_782_400_000.0), "2000-02-29T00:00:00.000Z");
+    }
 
     #[test]
     fn upstream_shapes_strip_and_order_like_zod() {
